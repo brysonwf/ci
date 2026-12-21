@@ -1,0 +1,101 @@
+# Shared lint for brysonwf's repos (Bryson 2026-12-21: "We need a shared action repo"). A repo calls it with:
+#   jobs:
+#     lint:
+#       uses: brysonwf/ci/.github/workflows/lint.yml@main
+#       with: { python: true, shell: true }
+#       secrets: inherit          # passes PERSONAL_PATTERNS, if the repo (or account) has it
+# Checks: filesize + personal-data (default on, on the lines a push/PR changes), eslint (the repo's own
+# eslint.config.mjs, else this repo's), ruff (errors only), shellcheck (errors only), rustfmt + clippy, and
+# checkpatch --strict on kernel patch files (report only, as OpenDuo's CI).
+name: lint
+on:
+  workflow_call:
+    inputs:
+      filesize: { type: boolean, default: true }
+      personal: { type: boolean, default: true }
+      js: { type: boolean, default: false }
+      python: { type: boolean, default: false }
+      shell: { type: boolean, default: false }
+      rust: { type: boolean, default: false }
+      rust_apt: { type: string, default: '', description: 'apt packages a Rust build needs (e.g. libgtk-4-dev)' }
+      kernel_patches: { type: string, default: '', description: 'glob of kernel patch files to checkpatch' }
+    secrets:
+      PERSONAL_PATTERNS: { required: false }
+
+jobs:
+  rules:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - uses: actions/checkout@v4
+        with: { repository: brysonwf/ci, path: .ci-shared }
+      - name: base commit of this push / pull request
+        id: base
+        run: |
+          b="${{ github.event.pull_request.base.sha || github.event.before }}"
+          if [ -z "$b" ] || ! git cat-file -e "$b^{commit}" 2>/dev/null; then b=$(git rev-parse HEAD~1 2>/dev/null || git hash-object -t tree /dev/null); fi
+          echo "sha=$b" >> "$GITHUB_OUTPUT"
+      - name: small files
+        if: inputs.filesize
+        run: node .ci-shared/scripts/filesize.mjs "${{ steps.base.outputs.sha }}"
+      - name: personal data
+        if: inputs.personal
+        env: { PERSONAL_PATTERNS: '${{ secrets.PERSONAL_PATTERNS }}' }
+        run: bash .ci-shared/scripts/personal-data.sh "${{ steps.base.outputs.sha }}"
+
+  js:
+    if: inputs.js
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with: { repository: brysonwf/ci, path: .ci-shared }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: |
+          [ -f eslint.config.mjs ] || cp .ci-shared/config/eslint.config.mjs .
+          npx --yes eslint@9 . --ignore-pattern .ci-shared
+
+  python:
+    if: inputs.python
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: pipx run ruff==0.17.5 check --select E9,F63,F7,F82 --output-format=github .
+
+  shell:
+    if: inputs.shell
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          is_sh() { head -c 64 "$1" 2>/dev/null | grep -qE '^#!.*\b(ba)?sh\b'; }
+          files=$(git ls-files | while read -r f; do case "$f" in *.sh) echo "$f";; *) is_sh "$f" && echo "$f";; esac; done)
+          [ -z "$files" ] && { echo "no shell scripts"; exit 0; }
+          echo "$files" | xargs shellcheck -S error
+
+  rust:
+    if: inputs.rust
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - if: inputs.rust_apt != ''
+        run: sudo apt-get update -q && sudo apt-get install -y -q ${{ inputs.rust_apt }}
+      - run: cargo fmt --check
+      - run: cargo clippy --all-targets --locked -- -D warnings
+
+  kernel:
+    if: inputs.kernel_patches != ''
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - name: checkpatch --strict (report only)
+        run: |
+          base=https://raw.githubusercontent.com/torvalds/linux/master/scripts
+          mkdir -p ck && for f in checkpatch.pl spelling.txt const_structs.checkpatch; do curl -sfL "$base/$f" -o "ck/$f"; done
+          shopt -s globstar nullglob
+          for p in ${{ inputs.kernel_patches }}; do
+            echo "== $p"; perl ck/checkpatch.pl --strict --no-tree --no-signoff --terse --show-types "$p" || true
+          done
