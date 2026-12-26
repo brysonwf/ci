@@ -24,3 +24,5 @@ jobs:
 | `kernel_patches` | empty | `checkpatch.pl --strict` on the matching patch files, report only |
 
 The rules come from altbryson.com's workspace rules ("SMALL FILES, HARD RULES"); change them here, once.
+
+Tests for the scripts: `bash tests/run.sh`.

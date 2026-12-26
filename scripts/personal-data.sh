@@ -6,8 +6,11 @@
 # usage: personal-data.sh <base commit>
 set -uo pipefail
 base=$1
-added=$(git diff --unified=0 --no-color "$base" HEAD -- . ':(exclude)*.lock' ':(exclude)package-lock.json' \
-	| grep -E '^\+' | grep -vE '^\+\+\+ ' | sed 's/^+//' || true)
+if ! diff=$(git diff --unified=0 --no-color "$base" HEAD -- . ':(exclude)*.lock' ':(exclude)package-lock.json'); then
+	echo "::error::personal-data: git diff against \"$base\" failed, nothing was checked"
+	exit 2
+fi
+added=$(printf '%s\n' "$diff" | grep -E '^\+' | grep -vE '^\+\+\+ ' | sed 's/^+//' || true)
 hits=0
 report() { echo "::error::personal data ($1): $(echo "$2" | head -3 | cut -c1-160)"; hits=$((hits + 1)); }
 emails=$(echo "$added" | grep -oiE '[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}' \

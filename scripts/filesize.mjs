@@ -14,8 +14,13 @@ const longLines = (t) => t.split('\n').filter((l) => l.length > LONG && !/^\s*(\
 const SKIP = /(node_modules|\/lib\/|vendor|\.min\.|\/dist\/|\/data\/|archive\/|backup20|Cargo\.lock|package-lock)/;
 const CODE = /\.(js|mjs|cjs|ts|tsx|jsx|css|scss|html|py|java|kt|sh|rs|c|h)$/;
 
-let files = [];
-try { files = git('diff', '--name-only', '--diff-filter=AM', base, 'HEAD').split('\n').filter(Boolean); } catch { files = []; }
+let files;
+try {
+  files = git('diff', '--name-only', '--diff-filter=AM', base, 'HEAD').split('\n').filter(Boolean);
+} catch {
+  console.log(`::error::filesize: git diff against "${base}" failed, nothing was checked`);
+  process.exit(2);
+}
 let fail = 0;
 const note = (lvl, f, msg) => { console.log(`::${lvl} file=${f}::${msg}`); if (lvl === 'error') fail++; };
 for (const f of files) {
